@@ -29,7 +29,10 @@ button:disabled{opacity:.5}
 <div id="status" role="status"></div>
 </section>
 <section>
-<h2>២. កែសំឡេង</h2>
+<h2>២. វិភាគ និងកែសំឡេង</h2>
+<button id="analyze">វិភាគសំឡេងច្រៀង</button>
+<div id="report"></div>
+<button id="apply" hidden>ប្រើការកំណត់ដែលណែនាំ</button>
 <div id="sliders"></div>
 <button id="preview">ស្តាប់សាក ៣០ វិនាទី</button>
 <button id="full">Mix បទពេញ</button>
@@ -39,25 +42,39 @@ button:disabled{opacity:.5}
 <label>មុនកែ<audio id="before" controls></audio></label>
 <label>ក្រោយកែ<audio id="after" controls></audio></label>
 <a class="btn" id="download" hidden>ទាញយក WAV</a>
+<button id="mp3" hidden>បង្កើត MP3 (320 kbps)</button>
+<a class="btn" id="mp3link" hidden>ទាញយក MP3</a>
 </section>
 </main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const S = [
   ["vocal","កម្រិតសំឡេងច្រៀង (dB)",-9,9,0.5,1],
   ["music","កម្រិតភ្លេង (dB)",-15,6,0.5,-3],
-  ["sync","រំកិលសំឡេងច្រៀង (ms, + គឺយឺតជាងមុន)",-1000,1000,10,0],
+  ["sync","រំកិលសំឡេងច្រៀង (ms, + គឺយឺតជាងមុន)",-30000,30000,50,0],
   ["warm","ភាពកក់ក្តៅ (dB)",-4,4,0.5,1.5],
   ["clear","ភាពច្បាស់ (dB)",-4,5,0.5,2],
   ["comp","Compressor (ដង)",1,5,0.5,2.5],
   ["verb","Reverb (%)",0,40,1,16],
-  ["delay","Delay (%)",0,25,1,7]
+  ["delay","Delay (%)",0,25,1,7],
+  ["deess","De-esser បន្ថយសំឡេង ស (dB)",0,10,1,3],
+  ["nr","បន្ថយរំខានពេលស្ងាត់ (dB)",0,18,1,0]
 ];
 for (const [id,text,min,max,step,val] of S) {
   $("sliders").insertAdjacentHTML("beforeend",
     `<label>${text}: <b id="${id}o">${val}</b><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`);
   $(id).oninput = () => $(id+"o").textContent = $(id).value;
 }
+const row = document.createElement("div");
+row.style.cssText = "display:flex;gap:6px";
+for (const ms of [-1000, -100, 100, 1000]) {
+  const b = document.createElement("button");
+  b.textContent = (ms > 0 ? "+" : "") + ms / 1000 + "s";
+  b.onclick = () => { $("sync").value = +$("sync").value + ms; $("sync").oninput(); };
+  row.append(b);
+}
+$("sync").after(row);
 const P = id => +$(id).value;
 const db = x => Math.pow(10, x / 20);
 const say = t => $("status").textContent = t;
@@ -92,6 +109,7 @@ async function decode(file, rate) {
 async function load(isVocal) {
   const file = $(isVocal ? "vf" : "mf").files[0];
   $("result").hidden = true;
+  if (isVocal) { $("report").textContent = ""; $("apply").hidden = true; }
   if (isVocal) { vocal = null; music = null; } else music = null;
   if (!file && isVocal) return;
   busy = true; setButtons(); say("កំពុងអាន…");
@@ -108,7 +126,7 @@ async function load(isVocal) {
       const l = level(a);
       if (!l) throw 0;
       const g = 0.1 / l;
-      vocal = { data: a.map(s => s * g), rate: b.sampleRate, name: file.name.replace(/\.[^.]+$/, "") };
+      vocal = { gain: g, data: a.map(s => s * g), rate: b.sampleRate, name: file.name.replace(/\.[^.]+$/, "") };
     }
     const m = $("mf").files[0];
     if (vocal && m) {
@@ -125,13 +143,13 @@ async function load(isVocal) {
 }
 $("vf").onchange = () => load(true);
 $("mf").onchange = () => load(false);
-function setButtons() { $("preview").disabled = $("full").disabled = busy || !vocal; }
+function setButtons() { $("analyze").disabled = $("preview").disabled = $("full").disabled = busy || !vocal; }
 setButtons();
 
 async function processVocal(dry, rate) {
   const ctx = new OfflineAudioContext(2, dry.length, rate);
   const buf = ctx.createBuffer(1, dry.length, rate);
-  buf.copyToChannel(dry, 0);
+  buf.copyToChannel(clean(dry, rate), 0);
   const src = ctx.createBufferSource(); src.buffer = buf;
   const eq = (type, f, gain, q = 0.9) => {
     const n = ctx.createBiquadFilter();
@@ -161,6 +179,100 @@ async function processVocal(dry, rate) {
   src.start();
   return ctx.startRendering();
 }
+
+// de-esser and quiet-part noise reduction
+function clean(x, rate) {
+  const y = x.slice(), high = band(x, rate, "high", 5500);
+  const rel = Math.exp(-1 / (rate * 0.06)), slow = Math.exp(-1 / (rate * 0.15));
+  const minS = db(-P("deess")), minN = db(-P("nr")), thr = vocal.noiseThr || 0.008;
+  let es = 0, en = 0, gn = 1;
+  for (let i = 0; i < x.length; i++) {
+    es = Math.max(Math.abs(high[i]), es * rel);
+    if (es > 0.06) y[i] -= (1 - Math.max(minS, 0.06 / es)) * high[i];
+    en = Math.max(Math.abs(x[i]), en * slow);
+    gn += ((en < thr ? minN : 1) - gn) * 0.002;
+    y[i] *= gn;
+  }
+  return y;
+}
+function band(x, rate, type, f) {
+  const w = 2 * Math.PI * f / rate, c = Math.cos(w), al = Math.sin(w) / 1.414, a0 = 1 + al;
+  const b0 = (type === "high" ? 1 + c : 1 - c) / 2 / a0, b1 = (type === "high" ? -(1 + c) : 1 - c) / a0;
+  const a1 = -2 * c / a0, a2 = (1 - al) / a0, y = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = b0 * x[i] + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v;
+  }
+  return y;
+}
+
+let advice = {};
+function analyze() {
+  const x = vocal.data, rate = vocal.rate, size = Math.floor(rate / 20), blocks = [];
+  let peak = 0, clips = 0;
+  for (let i = 0; i < x.length; i += size) {
+    let e = 0; const end = Math.min(x.length, i + size);
+    for (let j = i; j < end; j++) {
+      const raw = Math.abs(x[j] / vocal.gain);
+      if (raw > peak) peak = raw;
+      if (raw >= 0.999) clips++;
+      e += x[j] * x[j];
+    }
+    blocks.push(Math.sqrt(e / (end - i)));
+  }
+  blocks.sort((a, b) => a - b);
+  const at = q => blocks[Math.floor((blocks.length - 1) * q)] || 1e-6;
+  const to = v => 20 * Math.log10(Math.max(v, 1e-6));
+  const total = level(x);
+  const part = (lo, hi) => level(band(band(x, rate, "high", lo), rate, "low", hi)) / total;
+  const mud = part(150, 350), pres = part(2000, 5000), sib = part(5500, 9000);
+  const snr = to(total) - to(at(0.1)), range = to(at(0.95)) - to(at(0.5));
+  vocal.noiseThr = Math.min(0.02, Math.max(0.003, at(0.1) * 3));
+  advice = { warm: 1.5, clear: 2, comp: 2.5, deess: 3, nr: 0 };
+  const out = [`កម្រិតខ្ពស់បំផុត៖ ${to(peak).toFixed(1)} dB`];
+  if (clips > 20) out.push("⚠️ សំឡេងបែកខ្លះ។ App កែមិនបានពេញលេញទេ គួរថតឡើងវិញឱ្យឆ្ងាយពីមីក្រូបន្តិច។");
+  if (peak < 0.15) out.push("សំឡេងថតខ្សោយ។ លើកក្រោយសូមថតឱ្យខ្លាំងជាងនេះ។");
+  if (snr < 30) { advice.nr = 9; out.push("មានសំឡេងរំខានពីក្រោយ៖ បើកការបន្ថយរំខាន 9 dB។"); }
+  if (range > 9) { advice.comp = 3; out.push("សំឡេងខ្លាំង-ខ្សោយខុសគ្នាច្រើន៖ Compressor 3។"); }
+  if (mud > 0.7) { advice.warm = -1; out.push("សំឡេងអាចធ្ងន់ស្អុះ៖ បន្ថយភាពកក់ក្តៅ។"); }
+  if (pres < 0.12) { advice.clear = 3; out.push("សំឡេងអាចមិនសូវច្បាស់៖ បន្ថែមភាពច្បាស់។"); }
+  if (sib > 0.2) { advice.deess = 6; advice.clear = 1; out.push("សំឡេង ស អាចមុត៖ De-esser 6 dB។"); }
+  const start = a => (Math.max(0, a.findIndex(v => Math.abs(v) > 0.03)) / rate).toFixed(1);
+  out.push(`សំឡេងច្រៀងចាប់ផ្តើមប្រហែលវិនាទីទី ${start(x)}។`);
+  if (music) out.push(`ភ្លេងចាប់ផ្តើមប្រហែលវិនាទីទី ${start(music[0])}។ App មិនអាចដឹងថាត្រូវចូលច្រៀងពេលណាទេ សូមតម្រឹមដោយស្តាប់។`);
+  out.push("នេះជាការប៉ាន់ស្មាន សូមជឿត្រចៀករបស់អ្នកជាចម្បង។");
+  $("report").innerHTML = out.map(t => `<p>${t}</p>`).join("");
+  $("apply").hidden = false;
+}
+$("analyze").onclick = () => { if (vocal && !busy) analyze(); };
+$("apply").onclick = () => {
+  for (const id in advice) { $(id).value = advice[id]; $(id).oninput(); }
+  say("បានដាក់ការកំណត់ហើយ។ សូមចុចស្តាប់សាក។");
+};
+
+let last = null;
+$("mp3").onclick = async () => {
+  if (!last) return;
+  const mix = last;
+  $("mp3").disabled = true;
+  try {
+    const enc = new lamejs.Mp3Encoder(2, mix.rate, 320), parts = [];
+    const int = (a, i) => Int16Array.from(a.subarray(i, i + 1152), v => Math.max(-1, Math.min(1, v)) * 32767);
+    for (let i = 0; i < mix.ch[0].length; i += 1152) {
+      parts.push(enc.encodeBuffer(int(mix.ch[0], i), int(mix.ch[1], i)));
+      if (i % (1152 * 200) === 0) await new Promise(r => setTimeout(r));
+    }
+    parts.push(enc.flush());
+    if (mix !== last) throw 0;
+    $("mp3link").href = URL.createObjectURL(new Blob(parts, { type: "audio/mpeg" }));
+    $("mp3link").download = mix.name + "-mix.mp3";
+    $("mp3link").hidden = false;
+  } catch (e) {
+    say("បង្កើត MP3 មិនបាន។");
+  }
+  $("mp3").disabled = false;
+};
 
 // sample-peak limiter, ceiling -1 dBFS
 function master(ch, rate) {
@@ -214,6 +326,7 @@ async function run(short) {
     for (let i = 0; i < len; i++) dry[i] = vocal.data[start + i - shift] || 0;
     const wet = await processVocal(dry, rate);
     const wl = wet.getChannelData(0), wr = wet.getChannelData(1);
+    let done;
     const mix = (L, R, k) => {
       const vg = db(P("vocal")) * k, mg = db(P("music"));
       const out = [new Float32Array(len), new Float32Array(len)];
@@ -221,13 +334,16 @@ async function run(short) {
         const v = c ? R : L;
         for (let i = 0; i < len; i++) out[c][i] = v[i] * vg + (music ? (music[c][start + i] || 0) * mg : 0);
       }
-      return master(out, rate);
+      return (done = master(out, rate));
     };
     urls.forEach(URL.revokeObjectURL);
     urls = [
       URL.createObjectURL(toWav(mix(dry, dry, 1), rate)),
       URL.createObjectURL(toWav(mix(wl, wr, 0.1 / (level(wl) || 0.1)), rate))
     ];
+    last = { ch: done, rate, name: vocal.name };
+    $("mp3").hidden = short;
+    $("mp3link").hidden = true;
     $("before").src = urls[0]; $("after").src = urls[1];
     $("download").hidden = short;
     $("download").href = urls[1];
