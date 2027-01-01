@@ -25,7 +25,6 @@ button:disabled{opacity:.5}
 <section>
 <h2>១. ឯកសារ</h2>
 <label>សំឡេងច្រៀង (គ្មានភ្លេង)<input type="file" id="vf" accept="audio/*"></label>
-<label>ភ្លេង<input type="file" id="mf" accept="audio/*"></label>
 <div id="status" role="status"></div>
 </section>
 <section>
@@ -40,9 +39,10 @@ button:disabled{opacity:.5}
 <button id="full">Mix បទពេញ</button>
 </section>
 <section>
-<h2>បទដែលមានសំឡេង និងភ្លេងរួច</h2>
-<p>កែបានតែកម្រិតសំឡេងរួម។ កែ note មិនបានទេ។</p>
-<input type="file" id="sf" accept="audio/*" aria-label="បទដែលលាយរួច">
+<h2>Master បទពេញ (ពី BandLab)</h2>
+<label>បទដែលមានច្រៀង និងភ្លេង<input type="file" id="sf" accept="audio/*"></label>
+<label>សំនៀង <select id="tone"><option value="warm">កក់ក្តៅ</option><option value="flat">ស្មើ</option><option value="bright">ភ្លឺ</option></select></label>
+<label>កម្រិត <select id="power"><option value="0">ស្រាល</option><option value="1" selected>មធ្យម</option><option value="2">ខ្លាំង</option></select></label>
 <button id="master">Master បទនេះ</button>
 </section>
 <section id="result" hidden>
@@ -60,9 +60,6 @@ const $ = id => document.getElementById(id);
 const S = [
   ["tune","Auto-Tune (%)",0,100,5,60],
   ["speed","ល្បឿនកែ note (ms, ធំ = ធម្មជាតិ)",10,300,10,120],
-  ["vocal","កម្រិតសំឡេងច្រៀង (dB)",-9,9,0.5,1],
-  ["music","កម្រិតភ្លេង (dB)",-15,6,0.5,-3],
-  ["sync","រំកិលសំឡេងច្រៀង (ms, + គឺយឺតជាងមុន)",-30000,30000,50,0],
   ["warm","ភាពកក់ក្តៅ (dB)",-4,4,0.5,1.5],
   ["clear","ភាពច្បាស់ (dB)",-4,5,0.5,2],
   ["comp","Compressor (ដង)",1,5,0.5,2.5],
@@ -76,19 +73,10 @@ for (const [id,text,min,max,step,val] of S) {
     `<label>${text}: <b id="${id}o">${val}</b><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`);
   $(id).oninput = () => $(id+"o").textContent = $(id).value;
 }
-const row = document.createElement("div");
-row.style.cssText = "display:flex;gap:6px";
-for (const ms of [-1000, -100, 100, 1000]) {
-  const b = document.createElement("button");
-  b.textContent = (ms > 0 ? "+" : "") + ms / 1000 + "s";
-  b.onclick = () => { $("sync").value = +$("sync").value + ms; $("sync").oninput(); };
-  row.append(b);
-}
-$("sync").after(row);
 const P = id => +$(id).value;
 const db = x => Math.pow(10, x / 20);
 const say = t => $("status").textContent = t;
-let vocal = null, music = null, urls = [], busy = false;
+let vocal = null, urls = [], busy = false;
 
 function rateOf(data) {
   const v = new DataView(data);
@@ -116,15 +104,14 @@ async function decode(file, rate) {
   const data = await file.arrayBuffer();
   return new OfflineAudioContext(1, 1, rate || rateOf(data)).decodeAudioData(data);
 }
-async function load(isVocal) {
-  const file = $(isVocal ? "vf" : "mf").files[0];
+async function load() {
+  const file = $("vf").files[0];
   $("result").hidden = true;
-  if (isVocal) { $("report").textContent = ""; $("apply").hidden = true; }
-  if (isVocal) { vocal = null; music = null; } else music = null;
-  if (!file && isVocal) return;
+  $("report").textContent = ""; $("apply").hidden = true;
+  vocal = null;
+  if (!file) return;
   busy = true; setButtons(); say("កំពុងអាន…");
   try {
-    if (isVocal) {
       const b = await decode(file);
       // mono vocal; if one side is nearly empty, use the louder side
       let a = b.getChannelData(0);
@@ -137,22 +124,13 @@ async function load(isVocal) {
       if (!l) throw 0;
       const g = 0.1 / l;
       vocal = { gain: g, data: a.map(s => s * g), rate: b.sampleRate, name: file.name.replace(/\.[^.]+$/, "") };
-    }
-    const m = $("mf").files[0];
-    if (vocal && m) {
-      const b = await decode(m, vocal.rate);
-      const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L;
-      const g = 0.1 / (Math.max(level(L), level(R)) || 0.1);
-      music = [L.map(s => s * g), R.map(s => s * g)];
-    }
-    say(vocal ? (music ? "រួចរាល់៖ ច្រៀង + ភ្លេង" : "រួចរាល់៖ មានតែសំឡេងច្រៀង") : "សូមរើសសំឡេងច្រៀង");
+    say("រួចរាល់៖ អានសំឡេងច្រៀងបានហើយ");
   } catch (e) {
     say("អានមិនបាន ឬឯកសារគ្មានសំឡេង។ សូមសាក WAV, MP3 ឬ M4A។");
   }
   busy = false; setButtons();
 }
-$("vf").onchange = () => load(true);
-$("mf").onchange = () => load(false);
+$("vf").onchange = load;
 function setButtons() { $("analyze").disabled = $("preview").disabled = $("full").disabled = busy || !vocal; }
 setButtons();
 
@@ -262,28 +240,42 @@ function tune(x, rate) {
   return out;
 }
 
-// Master a song that already has voice and music together
 $("master").onclick = async () => {
   const file = $("sf").files[0];
-  if (!file || busy) return;
+  if (!file) return say("សូមរើសបទសិន");
+  if (busy) return;
   busy = true; setButtons(); say("កំពុង Master…");
+  $("result").hidden = true;
+  $("master").disabled = true;
   try {
-    const b = await decode(file), rate = b.sampleRate;
+    const b = await decode(file), rate = b.sampleRate, i = +$("power").value;
     const ctx = new OfflineAudioContext(2, b.length, rate);
     const src = ctx.createBufferSource(); src.buffer = b;
-    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 30;
-    const air = ctx.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 9000; air.gain.value = 1;
+    let node = src;
+    const add = n => { node.connect(n); node = n; };
+    const eq = (type, f, gain) => {
+      const n = ctx.createBiquadFilter();
+      n.type = type; n.frequency.value = f; n.gain.value = gain;
+      add(n);
+    };
+    const [low, high] = { warm: [2, -0.5], flat: [0.5, 0.5], bright: [-0.5, 2.5] }[$("tone").value];
+    eq("highpass", 30, 0);
+    eq("lowshelf", 180, low);
+    eq("highshelf", 7000, high);
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -18; comp.ratio.value = 1.8; comp.attack.value = 0.03; comp.release.value = 0.25;
-    src.connect(hp).connect(air).connect(comp).connect(ctx.destination);
+    comp.threshold.value = [-16, -20, -24][i]; comp.ratio.value = [1.5, 2, 2.8][i];
+    comp.attack.value = 0.03; comp.release.value = 0.25;
+    add(comp);
+    node.connect(ctx.destination);
     src.start();
     const wet = await ctx.startRendering();
     const two = a => [a.getChannelData(0).slice(), a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice()];
-    const done = master(two(wet), rate);
-    show(master(two(b), rate), done, rate, file.name.replace(/\.[^.]+$/, ""), false);
+    const target = [-16, -14, -12][i];
+    show(master(two(b), rate, target), master(two(wet), rate, target), rate, file.name.replace(/\.[^.]+$/, ""), false);
   } catch (e) {
-    say("Master មិនបាន។ សូមសាកឯកសារផ្សេង។");
+    say("Master មិនបាន។ សូមសាក WAV ឬ MP3 ផ្សេង។");
   }
+  $("master").disabled = false;
   busy = false; setButtons();
 };
 
@@ -361,7 +353,6 @@ function analyze() {
   if (sib > 0.2) { advice.deess = 6; advice.clear = 1; out.push("សំឡេង ស អាចមុត៖ De-esser 6 dB។"); }
   const start = a => (Math.max(0, a.findIndex(v => Math.abs(v) > 0.03)) / rate).toFixed(1);
   out.push(`សំឡេងច្រៀងចាប់ផ្តើមប្រហែលវិនាទីទី ${start(x)}។`);
-  if (music) out.push(`ភ្លេងចាប់ផ្តើមប្រហែលវិនាទីទី ${start(music[0])}។ App មិនអាចដឹងថាត្រូវចូលច្រៀងពេលណាទេ សូមតម្រឹមដោយស្តាប់។`);
   out.push("នេះជាការប៉ាន់ស្មាន សូមជឿត្រចៀករបស់អ្នកជាចម្បង។");
   $("report").innerHTML = out.map(t => `<p>${t}</p>`).join("");
   $("apply").hidden = false;
@@ -396,9 +387,9 @@ $("mp3").onclick = async () => {
 };
 
 // sample-peak limiter, ceiling -1 dBFS
-function master(ch, rate) {
+function master(ch, rate, target = -16) {
   const n = ch[0].length, ceil = db(-1);
-  const k = db(-16) / (Math.max(level(ch[0]), level(ch[1])) || 1);
+  const k = db(target) / (Math.max(level(ch[0]), level(ch[1])) || 1);
   const g = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     ch[0][i] *= k; ch[1][i] *= k;
@@ -434,28 +425,17 @@ async function run(short) {
   busy = true; setButtons(); say("កំពុង mix… កុំបិទអេក្រង់");
   await new Promise(r => setTimeout(r, 50));
   try {
-    const rate = vocal.rate, shift = Math.round(P("sync") / 1000 * rate);
-    let start = 0;
-    const total = Math.max(vocal.data.length + shift, music ? music[0].length : 0) + rate * 2;
-    let len = total;
+    const rate = vocal.rate;
+    let start = 0, len = vocal.data.length + rate * 2;
     if (short) {
-      const first = vocal.data.findIndex(s => Math.abs(s) > 0.05);
-      start = Math.max(0, first + shift - rate);
-      len = Math.min(rate * 30, total - start);
+      start = Math.max(0, vocal.data.findIndex(s => Math.abs(s) > 0.05) - rate);
+      len = Math.min(rate * 30, len - start);
     }
     const dry = new Float32Array(len);
-    for (let i = 0; i < len; i++) dry[i] = vocal.data[start + i - shift] || 0;
+    dry.set(vocal.data.subarray(start, start + len));
     const wet = await processVocal(P("tune") ? tune(dry, rate) : dry, rate);
     const wl = wet.getChannelData(0), wr = wet.getChannelData(1);
-    const mix = (L, R, k) => {
-      const vg = db(P("vocal")) * k, mg = db(P("music"));
-      const out = [new Float32Array(len), new Float32Array(len)];
-      for (let c = 0; c < 2; c++) {
-        const v = c ? R : L;
-        for (let i = 0; i < len; i++) out[c][i] = v[i] * vg + (music ? (music[c][start + i] || 0) * mg : 0);
-      }
-      return master(out, rate);
-    };
+    const mix = (L, R, k) => master([L.map(v => v * k), R.map(v => v * k)], rate);
     const before = mix(dry, dry, 1);
     const after = mix(wl, wr, 0.1 / (level(wl) || 0.1));
     show(before, after, rate, vocal.name, short);
