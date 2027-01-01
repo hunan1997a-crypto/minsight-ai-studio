@@ -42,7 +42,7 @@ button:disabled{opacity:.5}
 <h2>Master បទពេញ (ពី BandLab)</h2>
 <label>បទដែលមានច្រៀង និងភ្លេង<input type="file" id="sf" accept="audio/*"></label>
 <label>សំនៀង <select id="tone"><option value="warm">កក់ក្តៅ</option><option value="flat">ស្មើ</option><option value="bright">ភ្លឺ</option></select></label>
-<label>កម្រិត <select id="power"><option value="0">ស្រាល</option><option value="1" selected>មធ្យម</option><option value="2">ខ្លាំង</option></select></label>
+<label>កម្រិត <select id="power"><option value="0">ស្រាល</option><option value="1">មធ្យម</option><option value="2">ខ្លាំង</option><option value="3" selected>ខ្លាំងបំផុត</option></select></label>
 <label>បទគំរូ (មិនដាក់ក៏បាន)<input type="file" id="ref" accept="audio/*"></label>
 <button id="master">Master បទនេះ</button>
 </section>
@@ -263,7 +263,8 @@ $("master").onclick = async () => {
     const b = await decode(file), rate = b.sampleRate, i = +$("power").value;
     const ctx = new OfflineAudioContext(2, b.length, rate);
     const src = ctx.createBufferSource(); src.buffer = b;
-    const refFile = $("ref").files[0];
+    const max = i === 3;
+    const refFile = max ? null : $("ref").files[0];
     let match = null, loud = null;
     if (refFile) {
       const mine = profile(b), ref = profile(await decode(refFile, rate));
@@ -279,7 +280,12 @@ $("master").onclick = async () => {
     };
     const [low, high] = { warm: [2, -0.5], flat: [0.5, 0.5], bright: [-0.5, 2.5] }[$("tone").value];
     eq("highpass", 30, 0);
-    if (match) {
+    if (max) {
+      eq("lowshelf", 120, 5);
+      eq("peaking", 350, -3);
+      eq("peaking", 3000, 4);
+      eq("highshelf", 8000, 5);
+    } else if (match) {
       eq("lowshelf", 150, match[0]);
       eq("peaking", 400, match[1]);
       eq("peaking", 2500, match[2]);
@@ -289,15 +295,30 @@ $("master").onclick = async () => {
       eq("highshelf", 7000, high);
     }
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = [-16, -20, -24][i]; comp.ratio.value = [1.5, 2, 2.8][i];
+    comp.threshold.value = [-16, -20, -24, -30][i]; comp.ratio.value = [1.5, 2, 2.8, 4.5][i];
     comp.attack.value = 0.03; comp.release.value = 0.25;
     add(comp);
+    if (max) {
+      // level into the saturator, then add harmonics
+      const drive = ctx.createGain(); drive.gain.value = 0.2 / (level(b.getChannelData(0)) || 0.2);
+      add(drive);
+      const sat = ctx.createWaveShaper();
+      sat.curve = Float32Array.from({ length: 2049 }, (_, n) => Math.tanh((n / 1024 - 1) * 1.8) / Math.tanh(1.8));
+      sat.oversample = "4x";
+      add(sat);
+    }
     node.connect(ctx.destination);
     src.start();
     const wet = await ctx.startRendering();
     const two = a => [a.getChannelData(0).slice(), a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice()];
-    const target = loud ?? [-16, -14, -12][i];
-    show(master(two(b), rate, target), master(two(wet), rate, target), rate, file.name.replace(/\.[^.]+$/, ""), false);
+    const target = loud ?? [-16, -14, -12, -10][i];
+    const out = two(wet);
+    if (max) for (let n = 0; n < out[0].length; n++) {
+      // wider stereo
+      const mid = (out[0][n] + out[1][n]) / 2, side = (out[0][n] - out[1][n]) * 0.75;
+      out[0][n] = mid + side; out[1][n] = mid - side;
+    }
+    show(master(two(b), rate, max ? -14 : target), master(out, rate, target), rate, file.name.replace(/\.[^.]+$/, ""), false);
     if (match) say("ធ្វើតាមបទគំរូ (dB)៖ " + ["បាស", "កណ្តាលទាប", "កណ្តាលខ្ពស់", "ខ្ពស់"].map((n, k) => n + " " + match[k].toFixed(1)).join(", "));
   } catch (e) {
     say("Master មិនបាន។ សូមសាក WAV ឬ MP3 ផ្សេង។");
