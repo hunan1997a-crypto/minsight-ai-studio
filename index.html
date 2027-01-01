@@ -33,9 +33,17 @@ button:disabled{opacity:.5}
 <button id="analyze">វិភាគសំឡេងច្រៀង</button>
 <div id="report"></div>
 <button id="apply" hidden>ប្រើការកំណត់ដែលណែនាំ</button>
+<label>Key នៃបទ <select id="key"><option value="0">C</option><option value="1">C#</option><option value="2">D</option><option value="3">D#</option><option value="4">E</option><option value="5">F</option><option value="6">F#</option><option value="7">G</option><option value="8">G#</option><option value="9">A</option><option value="10">A#</option><option value="11">B</option></select>
+<select id="scale"><option value="all">មិនដឹង (គ្រប់ note)</option><option value="maj">Major</option><option value="min">Minor</option></select></label>
 <div id="sliders"></div>
 <button id="preview">ស្តាប់សាក ៣០ វិនាទី</button>
 <button id="full">Mix បទពេញ</button>
+</section>
+<section>
+<h2>បទដែលមានសំឡេង និងភ្លេងរួច</h2>
+<p>កែបានតែកម្រិតសំឡេងរួម។ កែ note មិនបានទេ។</p>
+<input type="file" id="sf" accept="audio/*" aria-label="បទដែលលាយរួច">
+<button id="master">Master បទនេះ</button>
 </section>
 <section id="result" hidden>
 <h2>៣. ប្រៀបធៀប</h2>
@@ -50,6 +58,8 @@ button:disabled{opacity:.5}
 <script>
 const $ = id => document.getElementById(id);
 const S = [
+  ["tune","Auto-Tune (%)",0,100,5,60],
+  ["speed","ល្បឿនកែ note (ms, ធំ = ធម្មជាតិ)",10,300,10,120],
   ["vocal","កម្រិតសំឡេងច្រៀង (dB)",-9,9,0.5,1],
   ["music","កម្រិតភ្លេង (dB)",-15,6,0.5,-3],
   ["sync","រំកិលសំឡេងច្រៀង (ms, + គឺយឺតជាងមុន)",-30000,30000,50,0],
@@ -178,6 +188,117 @@ async function processVocal(dry, rate) {
   tone.connect(gain(P("delay") / 100)).connect(ctx.destination);
   src.start();
   return ctx.startRendering();
+}
+
+// Auto-Tune: YIN pitch detection + PSOLA shifting
+function tune(x, rate) {
+  const dec = 4, sr = rate / dec, low = band(x, rate, "low", 1000);
+  const d = new Float32Array(Math.floor(x.length / dec)).map((_, i) => low[i * dec]);
+  const hop = Math.round(rate * 0.01), W = Math.round(sr * 0.025);
+  const tmin = Math.floor(sr / 600), tmax = Math.ceil(sr / 70);
+  const frames = Math.ceil(x.length / hop), per = new Float32Array(frames), ratio = new Float32Array(frames);
+  const cm = new Float32Array(tmax + 2);
+  const key = +$("key").value, scale = { maj: [0,2,4,5,7,9,11], min: [0,2,3,5,7,8,10], all: [0,1,2,3,4,5,6,7,8,9,10,11] }[$("scale").value];
+  const amt = P("tune") / 100, a = 1 - Math.exp(-10 / P("speed"));
+  let sh = 0;
+  for (let f = 0; f < frames; f++) {
+    const s = Math.floor(f * hop / dec);
+    let e = 0, sum = 0, best = 0;
+    if (s + W + tmax + 1 < d.length) for (let j = 0; j < W; j++) e += d[s + j] * d[s + j];
+    if (e / W > 1e-4) {
+      for (let t = 1; t <= tmax; t++) {
+        let df = 0;
+        for (let j = 0; j < W; j++) { const v = d[s + j] - d[s + j + t]; df += v * v; }
+        sum += df; cm[t] = df * t / (sum || 1);
+      }
+      for (let t = tmin; t < tmax; t++) if (cm[t] < 0.15) {
+        while (t + 1 < tmax && cm[t + 1] < cm[t]) t++;
+        const p = cm[t - 1], q = cm[t], r = cm[t + 1];
+        best = t + (p - r) / (2 * (p - 2 * q + r) || 1);
+        break;
+      }
+    }
+    if (best) {
+      const midi = 69 + 12 * Math.log2(sr / best / 440);
+      let target = Math.round(midi), dist = 99;
+      for (let n = Math.floor(midi) - 3; n <= midi + 3; n++)
+        if (scale.includes(((n - key) % 12 + 12) % 12) && Math.abs(n - midi) < dist) { target = n; dist = Math.abs(n - midi); }
+      sh += ((target - midi) * amt - sh) * a;
+      per[f] = best * dec; ratio[f] = Math.pow(2, sh / 12);
+    } else sh = 0;
+  }
+  const out = x.slice(), y = new Float32Array(x.length), w = new Float32Array(x.length);
+  for (let f = 0; f < frames; f++) {
+    if (!per[f]) continue;
+    let g = f; while (g < frames && per[g]) g++;
+    const start = f * hop, end = Math.min(x.length, g * hop);
+    f = g;
+    if (end - start < hop * 4) continue;
+    const at = i => Math.min(g - 1, Math.floor(i / hop));
+    const marks = [];
+    for (let m = start; m < end; ) {
+      const T = per[at(m)];
+      const lo = marks.length ? Math.round(m - T * 0.2) : m, hi = Math.round(m + T * (marks.length ? 0.2 : 1));
+      let pk = lo;
+      for (let i = lo; i <= hi && i < x.length; i++) if (x[i] > x[pk]) pk = i;
+      marks.push(pk); m = pk + Math.round(T);
+    }
+    let k = 0;
+    for (let s = marks[0]; s < end; ) {
+      const T = per[at(s)], h = Math.round(T), c = Math.round(s);
+      while (k + 1 < marks.length && Math.abs(marks[k + 1] - s) <= Math.abs(marks[k] - s)) k++;
+      for (let i = -h; i <= h; i++) {
+        const v = 0.5 + 0.5 * Math.cos(Math.PI * i / h);
+        if (c + i >= 0 && c + i < x.length) { y[c + i] += (x[marks[k] + i] || 0) * v; w[c + i] += v; }
+      }
+      s += T / ratio[at(s)];
+    }
+    const fade = rate * 0.01;
+    for (let i = start; i < end; i++) if (w[i] > 0.05) {
+      const m = Math.min(1, (i - start) / fade, (end - i) / fade);
+      out[i] = x[i] * (1 - m) + y[i] / w[i] * m;
+    }
+  }
+  return out;
+}
+
+// Master a song that already has voice and music together
+$("master").onclick = async () => {
+  const file = $("sf").files[0];
+  if (!file || busy) return;
+  busy = true; setButtons(); say("កំពុង Master…");
+  try {
+    const b = await decode(file), rate = b.sampleRate;
+    const ctx = new OfflineAudioContext(2, b.length, rate);
+    const src = ctx.createBufferSource(); src.buffer = b;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 30;
+    const air = ctx.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 9000; air.gain.value = 1;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 1.8; comp.attack.value = 0.03; comp.release.value = 0.25;
+    src.connect(hp).connect(air).connect(comp).connect(ctx.destination);
+    src.start();
+    const wet = await ctx.startRendering();
+    const two = a => [a.getChannelData(0).slice(), a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice()];
+    const done = master(two(wet), rate);
+    show(master(two(b), rate), done, rate, file.name.replace(/\.[^.]+$/, ""), false);
+  } catch (e) {
+    say("Master មិនបាន។ សូមសាកឯកសារផ្សេង។");
+  }
+  busy = false; setButtons();
+};
+
+function show(before, after, rate, name, short) {
+  urls.forEach(URL.revokeObjectURL);
+  urls = [URL.createObjectURL(toWav(before, rate)), URL.createObjectURL(toWav(after, rate))];
+  last = { ch: after, rate, name };
+  $("before").src = urls[0]; $("after").src = urls[1];
+  $("download").hidden = $("mp3").hidden = short;
+  $("mp3link").hidden = true;
+  $("download").href = urls[1];
+  $("download").download = name + "-mix.wav";
+  $("result").hidden = false;
+  say("រួចរាល់។ សូមស្តាប់ខាងក្រោម។");
+  $("result").scrollIntoView();
 }
 
 // de-esser and quiet-part noise reduction
@@ -324,9 +445,8 @@ async function run(short) {
     }
     const dry = new Float32Array(len);
     for (let i = 0; i < len; i++) dry[i] = vocal.data[start + i - shift] || 0;
-    const wet = await processVocal(dry, rate);
+    const wet = await processVocal(P("tune") ? tune(dry, rate) : dry, rate);
     const wl = wet.getChannelData(0), wr = wet.getChannelData(1);
-    let done;
     const mix = (L, R, k) => {
       const vg = db(P("vocal")) * k, mg = db(P("music"));
       const out = [new Float32Array(len), new Float32Array(len)];
@@ -334,23 +454,11 @@ async function run(short) {
         const v = c ? R : L;
         for (let i = 0; i < len; i++) out[c][i] = v[i] * vg + (music ? (music[c][start + i] || 0) * mg : 0);
       }
-      return (done = master(out, rate));
+      return master(out, rate);
     };
-    urls.forEach(URL.revokeObjectURL);
-    urls = [
-      URL.createObjectURL(toWav(mix(dry, dry, 1), rate)),
-      URL.createObjectURL(toWav(mix(wl, wr, 0.1 / (level(wl) || 0.1)), rate))
-    ];
-    last = { ch: done, rate, name: vocal.name };
-    $("mp3").hidden = short;
-    $("mp3link").hidden = true;
-    $("before").src = urls[0]; $("after").src = urls[1];
-    $("download").hidden = short;
-    $("download").href = urls[1];
-    $("download").download = vocal.name + "-mix.wav";
-    $("result").hidden = false;
-    say("រួចរាល់។ សូមស្តាប់ខាងក្រោម។");
-    $("result").scrollIntoView();
+    const before = mix(dry, dry, 1);
+    const after = mix(wl, wr, 0.1 / (level(wl) || 0.1));
+    show(before, after, rate, vocal.name, short);
   } catch (e) {
     say("Mix មិនបាន។ សូមបិទ App ផ្សេងៗ ឬសាកបទខ្លីជាងនេះ។");
   }
