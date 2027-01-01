@@ -34,6 +34,10 @@ button:disabled{opacity:.5}
 <button id="apply" hidden>ប្រើការកំណត់ដែលណែនាំ</button>
 <label>Key នៃបទ <select id="key"><option value="0">C</option><option value="1">C#</option><option value="2">D</option><option value="3">D#</option><option value="4">E</option><option value="5">F</option><option value="6">F#</option><option value="7">G</option><option value="8">G#</option><option value="9">A</option><option value="10">A#</option><option value="11">B</option></select>
 <select id="scale"><option value="all">មិនដឹង (គ្រប់ note)</option><option value="maj">Major</option><option value="min">Minor</option></select></label>
+<div id="styles"></div>
+<div style="display:flex;gap:6px">
+<button id="p0">ធម្មជាតិ</button><button id="p1">ខ្លាំង</button><button id="p2">ខ្លាំងបំផុត</button>
+</div>
 <div id="sliders"></div>
 <button id="preview">ស្តាប់សាក ៣០ វិនាទី</button>
 <button id="full">Mix បទពេញ</button>
@@ -59,6 +63,7 @@ button:disabled{opacity:.5}
 <script>
 const $ = id => document.getElementById(id);
 const S = [
+  ["sat","ភាពក្រាស់ (%)",0,100,5,15],
   ["tune","Auto-Tune (%)",0,100,5,60],
   ["speed","ល្បឿនកែ note (ms, ធំ = ធម្មជាតិ)",10,300,10,120],
   ["warm","ភាពកក់ក្តៅ (dB)",-4,4,0.5,1.5],
@@ -74,6 +79,28 @@ for (const [id,text,min,max,step,val] of S) {
     `<label>${text}: <b id="${id}o">${val}</b><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`);
   $(id).oninput = () => $(id+"o").textContent = $(id).value;
 }
+for (const [label, set] of [
+  ["ធម្មជាតិ", { tune: 40, speed: 150, warm: 1.5, clear: 2, comp: 2.5, verb: 12, delay: 5, deess: 3, nr: 0 }],
+  ["ខ្លាំង", { tune: 70, speed: 80, warm: 2.5, clear: 3.5, comp: 3.5, verb: 22, delay: 10, deess: 6, nr: 6 }],
+  ["ខ្លាំងបំផុត", { tune: 100, speed: 10, warm: 3.5, clear: 5, comp: 5, verb: 32, delay: 16, deess: 8, nr: 9 }]
+]) {
+  const b = document.createElement("button");
+  b.textContent = "កម្រិត៖ " + label;
+  b.onclick = () => {
+    for (const id in set) { $(id).value = set[id]; $(id).oninput(); }
+    say("បានជ្រើស " + label + "។ សូមចុចស្តាប់សាក។");
+  };
+  $("styles").append(b);
+}
+const presets = [
+  { sat: 15, warm: 1.5, clear: 2, comp: 2.5, verb: 16, delay: 7, deess: 3 },
+  { sat: 45, warm: 3, clear: 4, comp: 4, verb: 25, delay: 12, deess: 5 },
+  { sat: 80, warm: 4, clear: 5, comp: 5, verb: 35, delay: 18, deess: 7 }
+];
+presets.forEach((set, n) => $("p" + n).onclick = () => {
+  for (const id in set) { $(id).value = set[id]; $(id).oninput(); }
+  say("បានដាក់ការកំណត់ហើយ។ សូមចុចស្តាប់សាក។");
+});
 const P = id => +$(id).value;
 const db = x => Math.pow(10, x / 20);
 const say = t => $("status").textContent = t;
@@ -150,7 +177,15 @@ async function processVocal(dry, rate) {
   comp.attack.value = 0.012; comp.release.value = 0.18;
   let node = src;
   for (const n of [eq("highpass", 80, 0, 0), eq("peaking", 200, P("warm")), eq("peaking", 400, -1.5, 1.2),
-                   eq("peaking", 3500, P("clear")), eq("highshelf", 10000, 1), comp]) { node.connect(n); node = n; }
+                   eq("peaking", 3500, P("clear")), eq("highshelf", 8000, P("clear") * 0.8), comp]) { node.connect(n); node = n; }
+  if (P("sat") > 0) {
+    const k = 0.5 + P("sat") / 25, sat = ctx.createWaveShaper();
+    sat.curve = Float32Array.from({ length: 2049 }, (_, n) => Math.tanh((n / 1024 - 1) * k) / Math.tanh(k));
+    sat.oversample = "4x";
+    const drive = ctx.createGain(); drive.gain.value = 1.8;
+    node.connect(drive).connect(sat);
+    node = sat;
+  }
   node.connect(ctx.destination);
   const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
   // reverb: generated decaying noise as the room
