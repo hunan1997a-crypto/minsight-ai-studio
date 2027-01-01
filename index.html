@@ -6,148 +6,242 @@
 <title>Minsight AI Studio</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;700&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:#f3f5f4;--panel:#fff;--ink:#172b2a;--soft:#536664;--accent:#0f6b63;--on:#fff;--line:#cfd9d7}
-@media (prefers-color-scheme:dark){:root{--bg:#0e1b1c;--panel:#162728;--ink:#e8f0ee;--soft:#9db3b0;--accent:#e3b565;--on:#1b1406;--line:#2b4142}}
-*{box-sizing:border-box}
+:root{color-scheme:light dark;--bg:#f3f5f4;--panel:#fff;--ink:#172b2a;--accent:#0f6b63;--on:#fff;--line:#cfd9d7}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1b1c;--panel:#162728;--ink:#e8f0ee;--accent:#e3b565;--on:#1b1406;--line:#2b4142}}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.8 "Kantumruy Pro",sans-serif}
-main{max-width:520px;margin:auto;padding:24px 18px 48px}
-h1{font-size:1.7rem;margin:0}
-h2{font-size:1.1rem;margin:0 0 10px}
-p{margin:4px 0;color:var(--soft)}
-section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px}
-audio{width:100%;margin-top:10px}
-.btn{display:block;width:100%;text-align:center;padding:14px;margin-top:10px;border:0;border-radius:10px;background:var(--accent);color:var(--on);font:700 1rem "Kantumruy Pro",sans-serif;text-decoration:none}
-.btn:disabled{opacity:.5}
-input[type=file]{width:100%;color:var(--ink)}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-[hidden]{display:none!important}
+main{max-width:520px;margin:auto;padding:20px 16px 48px}
+h1{font-size:1.6rem;margin:0}h2{font-size:1.1rem;margin:0 0 8px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px}
+label{display:block;margin-top:10px}
+input,audio{width:100%;accent-color:var(--accent)}
+button,.btn{display:block;box-sizing:border-box;width:100%;text-align:center;padding:13px;margin-top:10px;border:0;border-radius:10px;background:var(--accent);color:var(--on);font:700 1rem "Kantumruy Pro",sans-serif;text-decoration:none}
+button:disabled{opacity:.5}
+[hidden]{display:none}
 </style>
 </head>
 <body>
 <main>
-  <h1>Minsight AI Studio</h1>
-  <p>សំឡេងរបស់អ្នកនៅតែក្នុងទូរស័ព្ទ មិនត្រូវបាន Upload ទៅណាទេ។</p>
-
-  <section>
-    <h2>១. ជ្រើសរើសឯកសារសំឡេង</h2>
-    <input type="file" id="file" accept="audio/*" aria-label="ជ្រើសរើសឯកសារសំឡេង">
-    <p id="status" role="status"></p>
-  </section>
-
-  <section id="orig" hidden>
-    <h2>២. ស្តាប់សំឡេងដើម</h2>
-    <p id="info"></p>
-    <audio id="player" controls></audio>
-  </section>
-
-  <section id="exp" hidden>
-    <h2>៣. Export WAV (24-bit)</h2>
-    <p>ដំណាក់កាលនេះមិនទាន់កែសំឡេងទេ។</p>
-    <button class="btn" id="make">បង្កើត WAV</button>
-    <div id="result" hidden>
-      <audio id="outPlayer" controls></audio>
-      <a class="btn" id="download">ទាញយក WAV</a>
-    </div>
-  </section>
+<h1>Minsight AI Studio</h1>
+<section>
+<h2>១. ឯកសារ</h2>
+<label>សំឡេងច្រៀង (គ្មានភ្លេង)<input type="file" id="vf" accept="audio/*"></label>
+<label>ភ្លេង<input type="file" id="mf" accept="audio/*"></label>
+<div id="status" role="status"></div>
+</section>
+<section>
+<h2>២. កែសំឡេង</h2>
+<div id="sliders"></div>
+<button id="preview">ស្តាប់សាក ៣០ វិនាទី</button>
+<button id="full">Mix បទពេញ</button>
+</section>
+<section id="result" hidden>
+<h2>៣. ប្រៀបធៀប</h2>
+<label>មុនកែ<audio id="before" controls></audio></label>
+<label>ក្រោយកែ<audio id="after" controls></audio></label>
+<a class="btn" id="download" hidden>ទាញយក WAV</a>
+</section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let buffer = null, inUrl = null, outUrl = null, name = "vocal", job = 0;
+const S = [
+  ["vocal","កម្រិតសំឡេងច្រៀង (dB)",-9,9,0.5,1],
+  ["music","កម្រិតភ្លេង (dB)",-15,6,0.5,-3],
+  ["sync","រំកិលសំឡេងច្រៀង (ms, + គឺយឺតជាងមុន)",-1000,1000,10,0],
+  ["warm","ភាពកក់ក្តៅ (dB)",-4,4,0.5,1.5],
+  ["clear","ភាពច្បាស់ (dB)",-4,5,0.5,2],
+  ["comp","Compressor (ដង)",1,5,0.5,2.5],
+  ["verb","Reverb (%)",0,40,1,16],
+  ["delay","Delay (%)",0,25,1,7]
+];
+for (const [id,text,min,max,step,val] of S) {
+  $("sliders").insertAdjacentHTML("beforeend",
+    `<label>${text}: <b id="${id}o">${val}</b><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`);
+  $(id).oninput = () => $(id+"o").textContent = $(id).value;
+}
+const P = id => +$(id).value;
+const db = x => Math.pow(10, x / 20);
+const say = t => $("status").textContent = t;
+let vocal = null, music = null, urls = [], busy = false;
 
-// Keep the original sample rate for WAV files; otherwise use 48 kHz.
-function sampleRateOf(data) {
+function rateOf(data) {
   const v = new DataView(data);
   const tag = o => String.fromCharCode(...new Uint8Array(data, o, 4));
-  if (data.byteLength > 12 && tag(0) === "RIFF" && tag(8) === "WAVE") {
-    for (let o = 12; o + 16 <= data.byteLength; o += 8 + v.getUint32(o + 4, true) + (v.getUint32(o + 4, true) & 1)) {
-      if (tag(o) === "fmt ") {
-        const r = v.getUint32(o + 12, true);
-        if (r >= 8000 && r <= 96000) return r;
-      }
+  if (data.byteLength > 12 && tag(0) === "RIFF") {
+    for (let o = 12; o + 16 <= data.byteLength; ) {
+      if (tag(o) === "fmt ") return v.getUint32(o + 12, true);
+      const n = v.getUint32(o + 4, true);
+      o += 8 + n + (n & 1);
     }
   }
   return 48000;
 }
-
-$("file").onchange = async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const my = ++job;
-  buffer = null;
-  $("player").pause();
-  $("outPlayer").pause();
-  $("orig").hidden = $("exp").hidden = $("result").hidden = true;
-  if (file.size > 150 * 1024 * 1024) {
-    $("status").textContent = "ឯកសារធំពេក។ សូមរើសឯកសារតូចជាង 150 MB។";
-    return;
+// RMS of the parts that actually have sound (ignores silence)
+function level(a) {
+  let sum = 0, count = 0;
+  for (let i = 0; i < a.length; i += 2048) {
+    let e = 0; const end = Math.min(a.length, i + 2048);
+    for (let j = i; j < end; j++) e += a[j] * a[j];
+    if (e / (end - i) > 1e-5) { sum += e; count += end - i; }
   }
-  $("status").textContent = "កំពុងអានឯកសារ…";
+  return count ? Math.sqrt(sum / count) : 0;
+}
+async function decode(file, rate) {
+  const data = await file.arrayBuffer();
+  return new OfflineAudioContext(1, 1, rate || rateOf(data)).decodeAudioData(data);
+}
+async function load(isVocal) {
+  const file = $(isVocal ? "vf" : "mf").files[0];
+  $("result").hidden = true;
+  if (isVocal) { vocal = null; music = null; } else music = null;
+  if (!file && isVocal) return;
+  busy = true; setButtons(); say("កំពុងអាន…");
   try {
-    const data = await file.arrayBuffer();
-    const ctx = new OfflineAudioContext(1, 1, sampleRateOf(data));
-    const decoded = await ctx.decodeAudioData(data);
-    if (my !== job) return;
-    buffer = decoded;
-    name = file.name.replace(/\.[^.]+$/, "");
-    if (inUrl) URL.revokeObjectURL(inUrl);
-    inUrl = URL.createObjectURL(file);
-    $("player").src = inUrl;
-    const s = Math.round(buffer.duration);
-    $("info").textContent = `${file.name} | ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} | ${buffer.sampleRate} Hz | ${buffer.numberOfChannels === 1 ? "Mono" : "Stereo"}`;
-    $("orig").hidden = $("exp").hidden = false;
-    $("status").textContent = "អានបានហើយ។";
-  } catch (err) {
-    if (my === job) $("status").textContent = "អានឯកសារនេះមិនបានទេ។ សូមសាក WAV, MP3 ឬ M4A។";
-  }
-};
-
-function toWav(buf) {
-  const ch = Math.min(buf.numberOfChannels, 2), len = buf.length, rate = buf.sampleRate;
-  const bytes = len * ch * 3;
-  const pad = bytes & 1;
-  const v = new DataView(new ArrayBuffer(44 + bytes + pad));
-  const text = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-  text(0, "RIFF"); v.setUint32(4, 36 + bytes + pad, true); text(8, "WAVE");
-  text(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
-  v.setUint16(22, ch, true); v.setUint32(24, rate, true);
-  v.setUint32(28, rate * ch * 3, true); v.setUint16(32, ch * 3, true); v.setUint16(34, 24, true);
-  text(36, "data"); v.setUint32(40, bytes, true);
-  const data = Array.from({ length: ch }, (_, c) => buf.getChannelData(c));
-  let o = 44;
-  for (let i = 0; i < len; i++) {
-    for (let c = 0; c < ch; c++) {
-      const n = Math.max(-8388608, Math.min(8388607, Math.round(data[c][i] * 8388608)));
-      v.setUint8(o++, n & 255);
-      v.setUint8(o++, (n >> 8) & 255);
-      v.setUint8(o++, (n >> 16) & 255);
+    if (isVocal) {
+      const b = await decode(file);
+      // mono vocal; if one side is nearly empty, use the louder side
+      let a = b.getChannelData(0);
+      if (b.numberOfChannels > 1) {
+        const r = b.getChannelData(1), x = level(a), y = level(r);
+        if (y > x * 4) a = r;
+        else if (x <= y * 4) a = a.map((s, i) => (s + r[i]) / 2);
+      }
+      const l = level(a);
+      if (!l) throw 0;
+      const g = 0.1 / l;
+      vocal = { data: a.map(s => s * g), rate: b.sampleRate, name: file.name.replace(/\.[^.]+$/, "") };
     }
+    const m = $("mf").files[0];
+    if (vocal && m) {
+      const b = await decode(m, vocal.rate);
+      const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L;
+      const g = 0.1 / (Math.max(level(L), level(R)) || 0.1);
+      music = [L.map(s => s * g), R.map(s => s * g)];
+    }
+    say(vocal ? (music ? "រួចរាល់៖ ច្រៀង + ភ្លេង" : "រួចរាល់៖ មានតែសំឡេងច្រៀង") : "សូមរើសសំឡេងច្រៀង");
+  } catch (e) {
+    say("អានមិនបាន ឬឯកសារគ្មានសំឡេង។ សូមសាក WAV, MP3 ឬ M4A។");
+  }
+  busy = false; setButtons();
+}
+$("vf").onchange = () => load(true);
+$("mf").onchange = () => load(false);
+function setButtons() { $("preview").disabled = $("full").disabled = busy || !vocal; }
+setButtons();
+
+async function processVocal(dry, rate) {
+  const ctx = new OfflineAudioContext(2, dry.length, rate);
+  const buf = ctx.createBuffer(1, dry.length, rate);
+  buf.copyToChannel(dry, 0);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const eq = (type, f, gain, q = 0.9) => {
+    const n = ctx.createBiquadFilter();
+    n.type = type; n.frequency.value = f; n.gain.value = gain; n.Q.value = q;
+    return n;
+  };
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -24; comp.ratio.value = P("comp"); comp.knee.value = 12;
+  comp.attack.value = 0.012; comp.release.value = 0.18;
+  let node = src;
+  for (const n of [eq("highpass", 80, 0, 0), eq("peaking", 200, P("warm")), eq("peaking", 400, -1.5, 1.2),
+                   eq("peaking", 3500, P("clear")), eq("highshelf", 10000, 1), comp]) { node.connect(n); node = n; }
+  node.connect(ctx.destination);
+  const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
+  // reverb: generated decaying noise as the room
+  const ir = ctx.createBuffer(2, Math.floor(rate * 1.8), rate);
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    for (let i = Math.floor(rate * 0.025); i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+  }
+  const rev = ctx.createConvolver(); rev.buffer = ir;
+  node.connect(eq("highpass", 250, 0, 0)).connect(rev).connect(gain(P("verb") / 100)).connect(ctx.destination);
+  const dl = ctx.createDelay(1); dl.delayTime.value = 0.36;
+  const tone = eq("lowpass", 3500, 0, 0);
+  node.connect(dl).connect(tone).connect(gain(0.25)).connect(dl);
+  tone.connect(gain(P("delay") / 100)).connect(ctx.destination);
+  src.start();
+  return ctx.startRendering();
+}
+
+// sample-peak limiter, ceiling -1 dBFS
+function master(ch, rate) {
+  const n = ch[0].length, ceil = db(-1);
+  const k = db(-16) / (Math.max(level(ch[0]), level(ch[1])) || 1);
+  const g = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    ch[0][i] *= k; ch[1][i] *= k;
+    const p = Math.max(Math.abs(ch[0][i]), Math.abs(ch[1][i]));
+    g[i] = p > ceil ? ceil / p : 1;
+  }
+  const up = 1 / (rate * 0.005), down = 1 / (rate * 0.15);
+  for (let i = n - 2; i >= 0; i--) g[i] = Math.min(g[i], g[i + 1] + up);
+  for (let i = 1; i < n; i++) g[i] = Math.min(g[i], g[i - 1] + down);
+  for (let i = 0; i < n; i++) { ch[0][i] *= g[i]; ch[1][i] *= g[i]; }
+  return ch;
+}
+
+function toWav(ch, rate) {
+  const len = ch[0].length, bytes = len * 6;
+  const v = new DataView(new ArrayBuffer(44 + bytes));
+  const text = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + bytes, true); text(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 6, true);
+  v.setUint16(32, 6, true); v.setUint16(34, 24, true);
+  text(36, "data"); v.setUint32(40, bytes, true);
+  let o = 44;
+  for (let i = 0; i < len; i++) for (let c = 0; c < 2; c++) {
+    const s = Math.max(-8388608, Math.min(8388607, Math.round(ch[c][i] * 8388608)));
+    v.setUint8(o++, s & 255); v.setUint8(o++, (s >> 8) & 255); v.setUint8(o++, (s >> 16) & 255);
   }
   return new Blob([v.buffer], { type: "audio/wav" });
 }
 
-$("make").onclick = () => {
-  if (!buffer) return;
-  const my = job;
-  $("make").disabled = true;
-  $("make").textContent = "កំពុងបង្កើត…";
-  setTimeout(() => {
-    try {
-      if (my !== job) return;
-      const blob = toWav(buffer);
-      if (outUrl) URL.revokeObjectURL(outUrl);
-      outUrl = URL.createObjectURL(blob);
-      $("outPlayer").src = outUrl;
-      $("download").href = outUrl;
-      $("download").download = name + "-minsight.wav";
-      $("result").hidden = false;
-    } catch (err) {
-      $("status").textContent = "បង្កើត WAV មិនបាន។ សូមសាកឃ្លីបខ្លីជាងនេះ។";
-    } finally {
-      $("make").disabled = false;
-      $("make").textContent = "បង្កើត WAV";
+async function run(short) {
+  if (!vocal || busy) return;
+  busy = true; setButtons(); say("កំពុង mix… កុំបិទអេក្រង់");
+  await new Promise(r => setTimeout(r, 50));
+  try {
+    const rate = vocal.rate, shift = Math.round(P("sync") / 1000 * rate);
+    let start = 0;
+    const total = Math.max(vocal.data.length + shift, music ? music[0].length : 0) + rate * 2;
+    let len = total;
+    if (short) {
+      const first = vocal.data.findIndex(s => Math.abs(s) > 0.05);
+      start = Math.max(0, first + shift - rate);
+      len = Math.min(rate * 30, total - start);
     }
-  }, 50);
-};
+    const dry = new Float32Array(len);
+    for (let i = 0; i < len; i++) dry[i] = vocal.data[start + i - shift] || 0;
+    const wet = await processVocal(dry, rate);
+    const wl = wet.getChannelData(0), wr = wet.getChannelData(1);
+    const mix = (L, R, k) => {
+      const vg = db(P("vocal")) * k, mg = db(P("music"));
+      const out = [new Float32Array(len), new Float32Array(len)];
+      for (let c = 0; c < 2; c++) {
+        const v = c ? R : L;
+        for (let i = 0; i < len; i++) out[c][i] = v[i] * vg + (music ? (music[c][start + i] || 0) * mg : 0);
+      }
+      return master(out, rate);
+    };
+    urls.forEach(URL.revokeObjectURL);
+    urls = [
+      URL.createObjectURL(toWav(mix(dry, dry, 1), rate)),
+      URL.createObjectURL(toWav(mix(wl, wr, 0.1 / (level(wl) || 0.1)), rate))
+    ];
+    $("before").src = urls[0]; $("after").src = urls[1];
+    $("download").hidden = short;
+    $("download").href = urls[1];
+    $("download").download = vocal.name + "-mix.wav";
+    $("result").hidden = false;
+    say("រួចរាល់។ សូមស្តាប់ខាងក្រោម។");
+    $("result").scrollIntoView();
+  } catch (e) {
+    say("Mix មិនបាន។ សូមបិទ App ផ្សេងៗ ឬសាកបទខ្លីជាងនេះ។");
+  }
+  busy = false; setButtons();
+}
+$("preview").onclick = () => run(true);
+$("full").onclick = () => run(false);
 </script>
 </body>
 </html>
