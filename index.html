@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="km">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minsight AI Studio</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f4;--panel:#fff;--ink:#172b2a;--soft:#536664;--accent:#0f6b63;--on:#fff;--line:#cfd9d7}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1b1c;--panel:#162728;--ink:#e8f0ee;--soft:#9db3b0;--accent:#e3b565;--on:#1b1406;--line:#2b4142}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.8 "Kantumruy Pro",sans-serif}
+main{max-width:520px;margin:auto;padding:24px 18px 48px}
+h1{font-size:1.7rem;margin:0}
+h2{font-size:1.1rem;margin:0 0 10px}
+p{margin:4px 0;color:var(--soft)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px}
+audio{width:100%;margin-top:10px}
+.btn{display:block;width:100%;text-align:center;padding:14px;margin-top:10px;border:0;border-radius:10px;background:var(--accent);color:var(--on);font:700 1rem "Kantumruy Pro",sans-serif;text-decoration:none}
+.btn:disabled{opacity:.5}
+input[type=file]{width:100%;color:var(--ink)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Minsight AI Studio</h1>
+  <p>សំឡេងរបស់អ្នកនៅតែក្នុងទូរស័ព្ទ មិនត្រូវបាន Upload ទៅណាទេ។</p>
+
+  <section>
+    <h2>១. ជ្រើសរើសឯកសារសំឡេង</h2>
+    <input type="file" id="file" accept="audio/*" aria-label="ជ្រើសរើសឯកសារសំឡេង">
+    <p id="status" role="status"></p>
+  </section>
+
+  <section id="orig" hidden>
+    <h2>២. ស្តាប់សំឡេងដើម</h2>
+    <p id="info"></p>
+    <audio id="player" controls></audio>
+  </section>
+
+  <section id="exp" hidden>
+    <h2>៣. Export WAV (24-bit)</h2>
+    <p>ដំណាក់កាលនេះមិនទាន់កែសំឡេងទេ។</p>
+    <button class="btn" id="make">បង្កើត WAV</button>
+    <div id="result" hidden>
+      <audio id="outPlayer" controls></audio>
+      <a class="btn" id="download">ទាញយក WAV</a>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let buffer = null, inUrl = null, outUrl = null, name = "vocal", job = 0;
+
+// Keep the original sample rate for WAV files; otherwise use 48 kHz.
+function sampleRateOf(data) {
+  const v = new DataView(data);
+  const tag = o => String.fromCharCode(...new Uint8Array(data, o, 4));
+  if (data.byteLength > 12 && tag(0) === "RIFF" && tag(8) === "WAVE") {
+    for (let o = 12; o + 16 <= data.byteLength; o += 8 + v.getUint32(o + 4, true) + (v.getUint32(o + 4, true) & 1)) {
+      if (tag(o) === "fmt ") {
+        const r = v.getUint32(o + 12, true);
+        if (r >= 8000 && r <= 96000) return r;
+      }
+    }
+  }
+  return 48000;
+}
+
+$("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const my = ++job;
+  buffer = null;
+  $("player").pause();
+  $("outPlayer").pause();
+  $("orig").hidden = $("exp").hidden = $("result").hidden = true;
+  if (file.size > 150 * 1024 * 1024) {
+    $("status").textContent = "ឯកសារធំពេក។ សូមរើសឯកសារតូចជាង 150 MB។";
+    return;
+  }
+  $("status").textContent = "កំពុងអានឯកសារ…";
+  try {
+    const data = await file.arrayBuffer();
+    const ctx = new OfflineAudioContext(1, 1, sampleRateOf(data));
+    const decoded = await ctx.decodeAudioData(data);
+    if (my !== job) return;
+    buffer = decoded;
+    name = file.name.replace(/\.[^.]+$/, "");
+    if (inUrl) URL.revokeObjectURL(inUrl);
+    inUrl = URL.createObjectURL(file);
+    $("player").src = inUrl;
+    const s = Math.round(buffer.duration);
+    $("info").textContent = `${file.name} | ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} | ${buffer.sampleRate} Hz | ${buffer.numberOfChannels === 1 ? "Mono" : "Stereo"}`;
+    $("orig").hidden = $("exp").hidden = false;
+    $("status").textContent = "អានបានហើយ។";
+  } catch (err) {
+    if (my === job) $("status").textContent = "អានឯកសារនេះមិនបានទេ។ សូមសាក WAV, MP3 ឬ M4A។";
+  }
+};
+
+function toWav(buf) {
+  const ch = Math.min(buf.numberOfChannels, 2), len = buf.length, rate = buf.sampleRate;
+  const bytes = len * ch * 3;
+  const pad = bytes & 1;
+  const v = new DataView(new ArrayBuffer(44 + bytes + pad));
+  const text = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + bytes + pad, true); text(8, "WAVE");
+  text(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, ch, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * ch * 3, true); v.setUint16(32, ch * 3, true); v.setUint16(34, 24, true);
+  text(36, "data"); v.setUint32(40, bytes, true);
+  const data = Array.from({ length: ch }, (_, c) => buf.getChannelData(c));
+  let o = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < ch; c++) {
+      const n = Math.max(-8388608, Math.min(8388607, Math.round(data[c][i] * 8388608)));
+      v.setUint8(o++, n & 255);
+      v.setUint8(o++, (n >> 8) & 255);
+      v.setUint8(o++, (n >> 16) & 255);
+    }
+  }
+  return new Blob([v.buffer], { type: "audio/wav" });
+}
+
+$("make").onclick = () => {
+  if (!buffer) return;
+  const my = job;
+  $("make").disabled = true;
+  $("make").textContent = "កំពុងបង្កើត…";
+  setTimeout(() => {
+    try {
+      if (my !== job) return;
+      const blob = toWav(buffer);
+      if (outUrl) URL.revokeObjectURL(outUrl);
+      outUrl = URL.createObjectURL(blob);
+      $("outPlayer").src = outUrl;
+      $("download").href = outUrl;
+      $("download").download = name + "-minsight.wav";
+      $("result").hidden = false;
+    } catch (err) {
+      $("status").textContent = "បង្កើត WAV មិនបាន។ សូមសាកឃ្លីបខ្លីជាងនេះ។";
+    } finally {
+      $("make").disabled = false;
+      $("make").textContent = "បង្កើត WAV";
+    }
+  }, 50);
+};
+</script>
+</body>
+</html>
